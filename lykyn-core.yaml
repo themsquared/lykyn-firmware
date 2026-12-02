@@ -4,7 +4,7 @@
 substitutions:
   name: lykyn
   friendly_name: Lykyn
-  device_version: "0.2.0"
+  device_version: "0.2.1"
   # Colour order of the 16 pixel grow ring. GRB is the WS2812B default.
   # Run the "LED Test" button after the first flash to confirm (red, green, blue, white).
   led_order: GRB
@@ -292,7 +292,9 @@ select:
     web_server:
       sorting_group_id: grp_system
       sorting_weight: 20
-    options: ["Fruiting", "Pinning", "Colonization", "Custom"]
+    # "Idle" means no grow is running: mister, fans and ring stay off until another
+    # stage is picked. Appended last so stored option indexes do not move.
+    options: ["Fruiting", "Pinning", "Colonization", "Custom", "Idle"]
     initial_option: "Fruiting"
     optimistic: true
     restore_value: true
@@ -305,6 +307,7 @@ select:
             // Built-in fallback light follows the shroomlabs.io black-oyster profile: 92 lux of white
             // and blue 80. White is 23 percent of the full ring on an ESTIMATE of 400 lux at 100
             // percent (not measured), the same number the site sends. Replace when real readings exist.
+            if (x == "Idle") { ESP_LOGI("grow", "Grow stopped: climate off"); return; }  // keep the knobs for the next grow
             auto setn = [](number::Number *n, float v) { auto c = n->make_call(); c.set_value(v); c.perform(); };
             auto apply = [&](float t, float tt, float h, float ht, float fan_min, float fan_s, float fan_pct,
                              float light_h, float white, float red, float green, float blue, float mist) {
@@ -342,6 +345,7 @@ select:
             if (x == "Fruiting")          apply(18, 3, 88.5, 3.5, 10, 40, 50, 12, 23, 0, 0, 80, 75);
             else if (x == "Pinning")      apply(17, 3, 92.0, 3.0, 12, 35, 40, 12, 23, 0, 0, 80, 75);
             else if (x == "Colonization") apply(24, 4, 90.0, 4.0, 60, 15, 20, 0, 0, 0, 0, 0, 75);
+        - script.execute: apply_light
 
 number:
   - platform: template
@@ -663,6 +667,11 @@ script:
     then:
       - lambda: |-
           if (id(led_test_running)) return;  // LED Test owns the ring until it ends
+          if (id(stage).current_option() == "Idle") {  // no grow running: ring off, even in manual
+            id(grow_light).turn_off().set_transition_length(0).perform();
+            if (id(light_status).state != "OFF") id(light_status).publish_state("OFF");
+            return;
+          }
           if (!id(light_enabled).state) { id(light_status).publish_state("MANUAL"); return; }
           auto tm = id(sntp_time).now();
           if (!tm.is_valid()) return;
@@ -715,6 +724,7 @@ interval:
           const bool fresh = (now - id(last_good_ms)) < 60000 && !isnan(rh) && !isnan(t);
           const bool smart = id(control_mode).current_option() == "SMART";
           const bool manual = id(control_mode).current_option() == "MANUAL";
+          const bool idle = id(stage).current_option() == "Idle";   // no grow running: everything off
           const float hum_t = id(target_humidity).state;
           const float hum_tol = id(humidity_tolerance).state;
           const float hmin = hum_t - hum_tol, hmax = hum_t + hum_tol;
@@ -728,7 +738,14 @@ interval:
           float fan_in = 0.0f, fan_out = 0.0f;
           std::string alerts;
 
-          if (!fresh) {
+          if (idle) {
+            // Climate off in every mode. Reset boost so a damp idle chamber never runs the fans.
+            if (!fresh) alerts = "sensor";
+            id(hum_demand) = false;
+            id(hum_ready) = false;
+            id(fan_boost) = false;
+            id(fan_cycle_s) = 0;
+          } else if (!fresh) {
             alerts = "sensor";
             if (smart || manual) { fan_in = FAN_STALL_DUTY; fan_out = FAN_STALL_DUTY; }  // keep some air moving
             id(hum_demand) = false;
@@ -761,7 +778,7 @@ interval:
             id(hum_demand) = false;
           }
 
-          if (fresh) {
+          if (fresh && !idle) {
             if (rh >= hmax && smart) { want_hum = false; id(hum_demand) = false; }
             if (rh >= HARD_RH) { want_hum = false; id(hum_demand) = false; }
             if (rh < hmin) alerts += "rh_low,";
