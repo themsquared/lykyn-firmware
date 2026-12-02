@@ -46,7 +46,7 @@ function presetSummary(preset) {
 }
 
 /** Must match device_version in lykyn-core.yaml (a test checks this). */
-const DEVICE_VERSION = "0.2.0"
+const DEVICE_VERSION = "0.2.1"
 
 function connectionLabel(wifiMode) {
   const mode = String(wifiMode || "")
