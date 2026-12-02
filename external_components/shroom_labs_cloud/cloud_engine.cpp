@@ -1213,7 +1213,7 @@ std::string CloudEngine::capabilities_json_(const EntityRange *kr, bool has_phas
   if (kr[KNOB_GROW_DAY].has)
     out += ",\"grow.day\"";
   if (has_phase)
-    out += ",\"grow.phase\"";
+    out += ",\"grow.phase\",\"grow.idle\"";  // grow.idle: picking Idle turns the climate off
   return out + "]";
 }
 
